@@ -10,6 +10,7 @@
 
 #include "application.h"
 #include "board.h"
+#include "esp32_music.h"
 #include "display.h"
 #include "lvgl_image.h"
 #include "lvgl_theme.h"
@@ -262,6 +263,47 @@ void McpServer::AddCommonTools() {
                 codec->SetOutputVolume(properties["volume"].value<int>());
                 return true;
             });
+
+    // v2.6 移植：音乐播放工具
+    auto music = board.GetMusic();
+    if (music) {
+        AddTool("self.music.play_song",
+            "播放指定的歌曲。当用户要求播放音乐时使用此工具，会自动获取歌曲详情并开始流式播放。\n"
+            "参数:\n"
+            "  `song_name`: 要播放的歌曲名称（必需）。\n"
+            "  `artist_name`: 要播放的歌曲艺术家名称（可选，默认为空字符串）。",
+            PropertyList({
+                Property("song_name", kPropertyTypeString),
+                Property("artist_name", kPropertyTypeString, "")
+            }),
+            [music](const PropertyList& properties) -> ReturnValue {
+                auto song_name = properties["song_name"].value<std::string>();
+                auto artist_name = properties["artist_name"].value<std::string>();
+                if (!music->Download(song_name, artist_name)) {
+                    return std::string("{\"success\": false, \"message\": \"获取音乐资源失败\"}");
+                }
+                return std::string("{\"success\": true, \"message\": \"音乐开始播放\"}");
+            });
+
+        AddTool("self.music.set_display_mode",
+            "设置音乐播放时的显示模式。可选 'spectrum'(频谱) 或 'lyrics'(歌词)。",
+            PropertyList({
+                Property("mode", kPropertyTypeString)
+            }),
+            [music](const PropertyList& properties) -> ReturnValue {
+                auto mode_str = properties["mode"].value<std::string>();
+                std::transform(mode_str.begin(), mode_str.end(), mode_str.begin(), ::tolower);
+                auto esp32_music = static_cast<Esp32Music*>(music);
+                if (mode_str == "spectrum" || mode_str == "频谱") {
+                    esp32_music->SetDisplayMode(Esp32Music::DISPLAY_MODE_SPECTRUM);
+                    return std::string("{\"success\": true, \"message\": \"已切换到频谱显示模式\"}");
+                } else if (mode_str == "lyrics" || mode_str == "歌词") {
+                    esp32_music->SetDisplayMode(Esp32Music::DISPLAY_MODE_LYRICS);
+                    return std::string("{\"success\": true, \"message\": \"已切换到歌词显示模式\"}");
+                }
+                return std::string("{\"success\": false, \"message\": \"无效的显示模式\"}");
+            });
+    }
 
     auto backlight = board.GetBacklight();
     if (backlight) {

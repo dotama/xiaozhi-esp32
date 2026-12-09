@@ -48,6 +48,7 @@ using NetworkEventCallback = std::function<void(NetworkEvent event, const std::s
 void* create_board();
 class AudioCodec;
 class Display;
+class Music;
 class Board {
 private:
     Board(const Board&) = delete; // 禁用拷贝构造函数
@@ -64,13 +65,16 @@ protected:
     // 软件生成的设备唯一标识
     std::string uuid_;
 
+    // 音乐播放器（v2.6 移植：所有板型共用一个实例）
+    Music* music_ = nullptr;
+
 public:
     static Board& GetInstance() {
         static Board* instance = static_cast<Board*>(create_board());
         return *instance;
     }
 
-    virtual ~Board() = default;
+    virtual ~Board();
     virtual std::string GetBoardType() = 0;
     virtual std::string GetUuid() { return uuid_; }
     virtual Backlight* GetBacklight() { return nullptr; }
@@ -78,6 +82,7 @@ public:
     virtual AudioCodec* GetAudioCodec() = 0;
     virtual bool GetTemperature(float& esp32temp);
     virtual Display* GetDisplay();
+    virtual Music* GetMusic();
     virtual Camera* GetCamera();
     virtual NetworkInterface* GetNetwork() = 0;
     virtual void StartNetwork() = 0;

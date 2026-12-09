@@ -3,6 +3,7 @@
 #include "assets/lang_config.h"
 #include "audio_codec.h"
 #include "board.h"
+#include "music.h"
 #include "cjson_utils.h"
 #include "display.h"
 #include "mcp_server.h"
@@ -109,6 +110,13 @@ void Application::Initialize() {
 
     // Add state change listeners
     state_machine_.AddStateChangeListener([this](DeviceState old_state, DeviceState new_state) {
+        // v2.6 移植：一旦离开待机(用户开口/系统状态变化)，停止正在播放的音乐
+        if (old_state == kDeviceStateIdle && new_state != kDeviceStateIdle) {
+            auto music = Board::GetInstance().GetMusic();
+            if (music) {
+                music->StopStreaming();
+            }
+        }
         xEventGroupSetBits(event_group_, MAIN_EVENT_STATE_CHANGED);
     });
 
@@ -1477,4 +1485,58 @@ void Application::ResetProtocol() {
         // Reset protocol
         protocol_.reset();
     });
+}
+
+// v2.6 移植：音乐播放器把解码后的 PCM 帧直接送音频输出，按 codec 固定输出率重采样
+void Application::AddAudioData(AudioStreamPacket&& packet)
+{
+    auto codec = Board::GetInstance().GetAudioCodec();
+    if (!codec || GetDeviceState() != kDeviceStateIdle)
+    {
+        return;
+    }
+    if (packet.payload.size() < 2)
+    {
+        return;
+    }
+    try
+    {
+        size_t n = packet.payload.size() / sizeof(int16_t);
+        std::vector<int16_t> pcm(n);
+        memcpy(pcm.data(), packet.payload.data(), packet.payload.size());
+
+        int src = packet.sample_rate;
+        int dst = codec->output_sample_rate();
+        if (dst > 0 && src > 0 && src != dst && n > 1)
+        {
+            // 线性插值重采样到 codec 固定输出采样率(v2.6 AudioCodec 无运行时切换采样率接口)
+            size_t out_n = (size_t)((double)n * dst / src);
+            if (out_n > 1)
+            {
+                std::vector<int16_t> resampled(out_n);
+                double step = (double)(n - 1) / (double)(out_n - 1);
+                for (size_t i = 0; i < out_n; ++i)
+                {
+                    double pos = i * step;
+                    size_t i0 = (size_t)pos;
+                    size_t i1 = (i0 + 1 < n) ? i0 + 1 : i0;
+                    double frac = pos - (double)i0;
+                    resampled[i] = (int16_t)(pcm[i0] * (1.0 - frac) + pcm[i1] * frac);
+                }
+                pcm = std::move(resampled);
+            }
+        }
+
+        if (!codec->output_enabled())
+        {
+            codec->EnableOutput(true);
+        }
+        codec->OutputData(pcm);
+        audio_service_.UpdateOutputTimestamp();
+    }
+    catch (const std::bad_alloc&)
+    {
+        ESP_LOGW(TAG, "AddAudioData alloc failed, drop frame");
+        return;
+    }
 }

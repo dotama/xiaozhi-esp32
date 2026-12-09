@@ -91,6 +91,8 @@ public:
     void DismissAlert();
 
     void AbortSpeaking(AbortReason reason);
+    // v2.6 移植：音乐播放器把解码后的 PCM 帧直接送音频输出
+    void AddAudioData(AudioStreamPacket&& packet);
 
     /**
      * Toggle chat state (event-based, thread-safe)
