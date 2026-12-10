@@ -1569,6 +1569,8 @@ void Application::OnMusicFinished()
             display->SetEmotion("neutral");
         }
         audio_service_.EnableVoiceProcessing(false);
-        audio_service_.EnableWakeWordDetection(true);  // 确保可再次唤醒
+        // 一首歌自然播完：不静默回待机，而是主动"醒"一下开一轮对话，
+        // 让小智先应一声并收音，等用户说"继续/换一首/不用了"。与按键唤醒同路径。
+        WakeWordInvoke("你好小智");
     });
 }
