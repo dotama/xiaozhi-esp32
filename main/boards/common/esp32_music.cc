@@ -322,14 +322,15 @@ Esp32Music::~Esp32Music()
     ESP_LOGI(TAG, "Music player destroyed successfully");
 }
 
-// ===== 音乐后端地址（v2.6: NVS 可配置，免写死 IP）=====
-// 优先级：NVS(namespace=music, key=base_url) > 下面默认值。
-// 换后端地址【无需重刷】：对设备说「把音乐服务器设置成 http://IP:端口」
-// （触发 MCP 工具 self.music.set_server 写入 NVS），或客户端直接调该工具；
-// 写入后重启与 OTA 均保留，即时生效。
+// ===== 音乐后端地址（v2.6: NVS 可配置，源码不含任何真实 IP）=====
+// 优先级：NVS(namespace=music, key=base_url) > 下面占位默认值。
+// 【重要】首次使用必须设置一次后端地址，否则点歌会失败：
+//   对设备说「你好小智，把音乐服务器设置成 http://你的IP:端口」
+//   （触发 MCP 工具 self.music.set_server 写入 NVS），或用客户端调该工具；
+//   写入后重启与 OTA 均保留，即时生效，之后换地址也无需重刷固件。
 static const char *MUSIC_NVS_NS = "music";
 static const char *MUSIC_NVS_KEY = "base_url";
-static const char *MUSIC_BASE_DEFAULT = "http://YOUR_SERVER_IP:8000";
+static const char *MUSIC_BASE_DEFAULT = "http://YOUR_SERVER_IP:8000";  // 占位，请用 self.music.set_server 覆盖
 
 std::string Esp32Music::LoadServerBaseUrl() {
     Settings settings(MUSIC_NVS_NS, false);
