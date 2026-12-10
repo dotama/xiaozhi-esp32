@@ -3,6 +3,7 @@
 #include "assets/lang_config.h"
 #include "audio_codec.h"
 #include "board.h"
+#include "music.h"
 #include "cjson_utils.h"
 #include "display.h"
 #include "mcp_server.h"
@@ -109,6 +110,13 @@ void Application::Initialize() {
 
     // Add state change listeners
     state_machine_.AddStateChangeListener([this](DeviceState old_state, DeviceState new_state) {
+        // v2.6 移植：一旦离开待机(用户开口/系统状态变化)，停止正在播放的音乐
+        if (old_state == kDeviceStateIdle && new_state != kDeviceStateIdle) {
+            auto music = Board::GetInstance().GetMusic();
+            if (music) {
+                music->StopStreaming();
+            }
+        }
         xEventGroupSetBits(event_group_, MAIN_EVENT_STATE_CHANGED);
     });
 
@@ -1476,5 +1484,93 @@ void Application::ResetProtocol() {
         }
         // Reset protocol
         protocol_.reset();
+    });
+}
+
+// v2.6 移植：音乐播放器把解码后的 PCM 帧直接送音频输出，按 codec 固定输出率重采样
+void Application::AddAudioData(AudioStreamPacket&& packet)
+{
+    auto codec = Board::GetInstance().GetAudioCodec();
+    if (!codec || GetDeviceState() != kDeviceStateIdle)
+    {
+        return;
+    }
+    if (packet.payload.size() < 2)
+    {
+        return;
+    }
+    try
+    {
+        size_t n = packet.payload.size() / sizeof(int16_t);
+        std::vector<int16_t> pcm(n);
+        memcpy(pcm.data(), packet.payload.data(), packet.payload.size());
+
+        int src = packet.sample_rate;
+        int dst = codec->output_sample_rate();
+        if (dst > 0 && src > 0 && src != dst && n > 1)
+        {
+            // 线性插值重采样到 codec 固定输出采样率(v2.6 AudioCodec 无运行时切换采样率接口)
+            size_t out_n = (size_t)((double)n * dst / src);
+            if (out_n > 1)
+            {
+                std::vector<int16_t> resampled(out_n);
+                double step = (double)(n - 1) / (double)(out_n - 1);
+                for (size_t i = 0; i < out_n; ++i)
+                {
+                    double pos = i * step;
+                    size_t i0 = (size_t)pos;
+                    size_t i1 = (i0 + 1 < n) ? i0 + 1 : i0;
+                    double frac = pos - (double)i0;
+                    resampled[i] = (int16_t)(pcm[i0] * (1.0 - frac) + pcm[i1] * frac);
+                }
+                pcm = std::move(resampled);
+            }
+        }
+
+        if (!codec->output_enabled())
+        {
+            codec->EnableOutput(true);
+        }
+        codec->OutputData(pcm);
+        audio_service_.UpdateOutputTimestamp();
+    }
+    catch (const std::bad_alloc&)
+    {
+        ESP_LOGW(TAG, "AddAudioData alloc failed, drop frame");
+        return;
+    }
+}
+
+// v2.6 移植：音乐自然播完后的复位。仅当设备仍处 idle(未被用户打断)时才执行，
+// 被打断的场景由状态机切换自行清屏，避免覆盖正在进行的会话。
+void Application::OnMusicFinished()
+{
+    if (GetDeviceState() != kDeviceStateIdle)
+    {
+        return;
+    }
+    // 音乐在 AddAudioData 里手动开了 codec 输出，这里关掉，交还给正常待机音频链路
+    auto codec = Board::GetInstance().GetAudioCodec();
+    if (codec && codec->output_enabled())
+    {
+        codec->EnableOutput(false);
+    }
+    // 回主任务线程刷新待机 UI（SetStatus/ClearChat/SetEmotion 需 LVGL 主线程安全）
+    Schedule([this]() {
+        if (GetDeviceState() != kDeviceStateIdle)
+        {
+            return;
+        }
+        auto display = Board::GetInstance().GetDisplay();
+        if (display)
+        {
+            display->SetStatus(Lang::Strings::STANDBY);
+            display->ClearChatMessages();  // 清掉残留的歌词/歌名
+            display->SetEmotion("neutral");
+        }
+        audio_service_.EnableVoiceProcessing(false);
+        // 一首歌自然播完：不静默回待机，而是主动"醒"一下开一轮对话，
+        // 让小智先应一声并收音，等用户说"继续/换一首/不用了"。与按键唤醒同路径。
+        WakeWordInvoke("你好小智");
     });
 }
