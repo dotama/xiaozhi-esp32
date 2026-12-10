@@ -94,6 +94,9 @@ public:
     // v2.6 移植：音乐播放器把解码后的 PCM 帧直接送音频输出
     void AddAudioData(AudioStreamPacket&& packet);
 
+    // v2.6 移植：音乐自然播放结束后复位——关闭音乐占用的音频输出、清屏回到待机、确保唤醒开启
+    void OnMusicFinished();
+
     /**
      * Toggle chat state (event-based, thread-safe)
      * Sends MAIN_EVENT_TOGGLE_CHAT to be handled in Run()

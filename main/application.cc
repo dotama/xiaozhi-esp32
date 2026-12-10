@@ -1540,3 +1540,35 @@ void Application::AddAudioData(AudioStreamPacket&& packet)
         return;
     }
 }
+
+// v2.6 移植：音乐自然播完后的复位。仅当设备仍处 idle(未被用户打断)时才执行，
+// 被打断的场景由状态机切换自行清屏，避免覆盖正在进行的会话。
+void Application::OnMusicFinished()
+{
+    if (GetDeviceState() != kDeviceStateIdle)
+    {
+        return;
+    }
+    // 音乐在 AddAudioData 里手动开了 codec 输出，这里关掉，交还给正常待机音频链路
+    auto codec = Board::GetInstance().GetAudioCodec();
+    if (codec && codec->output_enabled())
+    {
+        codec->EnableOutput(false);
+    }
+    // 回主任务线程刷新待机 UI（SetStatus/ClearChat/SetEmotion 需 LVGL 主线程安全）
+    Schedule([this]() {
+        if (GetDeviceState() != kDeviceStateIdle)
+        {
+            return;
+        }
+        auto display = Board::GetInstance().GetDisplay();
+        if (display)
+        {
+            display->SetStatus(Lang::Strings::STANDBY);
+            display->ClearChatMessages();  // 清掉残留的歌词/歌名
+            display->SetEmotion("neutral");
+        }
+        audio_service_.EnableVoiceProcessing(false);
+        audio_service_.EnableWakeWordDetection(true);  // 确保可再次唤醒
+    });
+}

@@ -1231,14 +1231,35 @@ void Esp32Music::PlayAudioStream()
         heap_caps_free(pcm_buffer);
     }
 
-    // 播放结束时进行基本清理，但不调用StopStreaming避免线程自我等待
+    // 播放结束收尾：本函数即播放线程，绝不能 join play_thread_(会自我等待)；
+    // 但可停/回收歌词线程(独立线程)。不调用 StopStreaming 以免 join 自身。
     ESP_LOGI(TAG, "Audio stream playback finished, total played: %d bytes", total_played);
-    ESP_LOGI(TAG, "Performing basic cleanup from play thread");
 
     // 停止播放标志
     is_playing_ = false;
 
-    // 只在频谱显示模式下才停止FFT显示
+    // 停止歌词线程并清理歌词数据，避免卡在最后一句轮播
+    if (is_lyric_running_)
+    {
+        is_lyric_running_ = false;
+        {
+            std::lock_guard<std::mutex> lock(buffer_mutex_);
+            buffer_cv_.notify_all();
+        }
+        if (lyric_thread_.joinable())
+        {
+            lyric_thread_.join();
+            ESP_LOGI(TAG, "Lyric thread joined at playback end");
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(lyrics_mutex_);
+        lyrics_.clear();
+    }
+    current_lyric_index_ = -1;
+    current_play_time_ms_ = 0;
+
+    // 频谱模式下停止 FFT 显示
     if (display_mode_ == DISPLAY_MODE_SPECTRUM)
     {
         auto &board = Board::GetInstance();
@@ -1249,10 +1270,9 @@ void Esp32Music::PlayAudioStream()
             ESP_LOGI(TAG, "Stopped FFT display from play thread (spectrum mode)");
         }
     }
-    else
-    {
-        ESP_LOGI(TAG, "Not in spectrum mode, skipping FFT stop");
-    }
+
+    // 交还设备：关音乐占用的输出、清屏回待机、确保唤醒开启(仅仍 idle 时生效)
+    Application::GetInstance().OnMusicFinished();
 }
 
 // 清空音频缓冲区
