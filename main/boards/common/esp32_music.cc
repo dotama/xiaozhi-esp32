@@ -5,6 +5,7 @@
 #include "application.h"
 #include "protocols/protocol.h"
 #include "display/display.h"
+#include "settings.h"   // v2.6: 音乐后端地址存 NVS，免写死 IP
 
 #include <new>
 #include <esp_http_client.h>
@@ -321,6 +322,41 @@ Esp32Music::~Esp32Music()
     ESP_LOGI(TAG, "Music player destroyed successfully");
 }
 
+// ===== 音乐后端地址（v2.6: NVS 可配置，免写死 IP）=====
+// 优先级：NVS(namespace=music, key=base_url) > 下面默认值。
+// 换后端地址【无需重刷】：对设备说「把音乐服务器设置成 http://IP:端口」
+// （触发 MCP 工具 self.music.set_server 写入 NVS），或客户端直接调该工具；
+// 写入后重启与 OTA 均保留，即时生效。
+static const char *MUSIC_NVS_NS = "music";
+static const char *MUSIC_NVS_KEY = "base_url";
+static const char *MUSIC_BASE_DEFAULT = "http://YOUR_SERVER_IP:8000";
+
+std::string Esp32Music::LoadServerBaseUrl() {
+    Settings settings(MUSIC_NVS_NS, false);
+    std::string v = settings.GetString(MUSIC_NVS_KEY, MUSIC_BASE_DEFAULT);
+    while (!v.empty() && v.back() == '/') v.pop_back();
+    if (v.empty()) v = MUSIC_BASE_DEFAULT;
+    return v;
+}
+
+std::string Esp32Music::GetServerBaseUrl() {
+    if (!server_url_loaded_) {
+        server_base_url_ = LoadServerBaseUrl();
+        server_url_loaded_ = true;
+    }
+    return server_base_url_;
+}
+
+void Esp32Music::SetServerBaseUrl(const std::string &url) {
+    std::string v = url;
+    while (!v.empty() && v.back() == '/') v.pop_back();
+    Settings settings(MUSIC_NVS_NS, true);
+    settings.SetString(MUSIC_NVS_KEY, v);
+    server_base_url_ = v;  // 即时生效，无需重启
+    server_url_loaded_ = true;
+    ESP_LOGI(TAG, "Music server base url set to: %s", v.c_str());
+}
+
 bool Esp32Music::Download(const std::string &song_name, const std::string &artist_name)
 {
     ESP_LOGI(TAG, "小智开源音乐固件qq交流群:826072986");
@@ -333,7 +369,7 @@ bool Esp32Music::Download(const std::string &song_name, const std::string &artis
     current_song_name_ = song_name;
 
     // 第一步：请求stream_pcm接口获取音频信息
-    std::string base_url = "http://YOUR_SERVER_IP:8000";
+    std::string base_url = GetServerBaseUrl();  // v2.6: 从 NVS 读，未配置则回退默认
     std::string full_url = base_url + "/stream_pcm?song=" + url_encode(song_name) + "&artist=" + url_encode(artist_name);
 
     ESP_LOGI(TAG, "Request URL: %s", full_url.c_str());

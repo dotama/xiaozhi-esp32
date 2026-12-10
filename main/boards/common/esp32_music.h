@@ -89,6 +89,11 @@ private:
     int16_t* final_pcm_data_fft = nullptr;
     std::vector<int16_t> mono_buffer_;  // 立体声转单声道复用缓冲，避免每帧在内部堆分配
 
+    // 音乐后端地址（可被 NVS 覆盖，避免写死 IP）
+    std::string server_base_url_;
+    bool server_url_loaded_ = false;
+    std::string LoadServerBaseUrl();
+
 public:
     Esp32Music();
     ~Esp32Music();
@@ -107,6 +112,10 @@ public:
     // 显示模式控制方法
     void SetDisplayMode(DisplayMode mode);
     DisplayMode GetDisplayMode() const { return display_mode_.load(); }
+
+    // 音乐后端服务器地址（NVS 持久化）：Get 返回当前生效地址；Set 写入并即时生效
+    std::string GetServerBaseUrl();
+    void SetServerBaseUrl(const std::string& url);
 };
 
 #endif // ESP32_MUSIC_H

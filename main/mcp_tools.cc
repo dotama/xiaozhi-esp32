@@ -303,6 +303,32 @@ void McpServer::AddCommonTools() {
                 }
                 return std::string("{\"success\": false, \"message\": \"无效的显示模式\"}");
             });
+
+        // v2.6: 音乐后端服务器地址（存 NVS，换地址无需重刷固件）
+        AddTool("self.music.set_server",
+            "设置音乐后端服务器的地址（用于点歌/取词）。当用户要求更换/设置音乐服务器、点歌接口地址时使用。\n"
+            "参数:\n"
+            "  `url`: 服务器地址，必须是 http:// 或 https:// 开头的完整地址，例如 http://192.168.1.10:8000。",
+            PropertyList({
+                Property("url", kPropertyTypeString)
+            }),
+            [music](const PropertyList& properties) -> ReturnValue {
+                auto url = properties["url"].value<std::string>();
+                if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) {
+                    return std::string("{\"success\": false, \"message\": \"地址必须以 http:// 或 https:// 开头\"}");
+                }
+                auto esp32_music = static_cast<Esp32Music*>(music);
+                esp32_music->SetServerBaseUrl(url);
+                return std::string("{\"success\": true, \"message\": \"音乐服务器地址已保存并生效\", \"url\": \"" + url + "\"}");
+            });
+
+        AddTool("self.music.get_server",
+            "查询当前音乐后端服务器的地址。",
+            PropertyList(),
+            [music](const PropertyList& properties) -> ReturnValue {
+                auto esp32_music = static_cast<Esp32Music*>(music);
+                return std::string("{\"url\": \"" + esp32_music->GetServerBaseUrl() + "\"}");
+            });
     }
 
     auto backlight = board.GetBacklight();
