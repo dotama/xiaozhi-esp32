@@ -15,11 +15,44 @@
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
 
+// v2.6 移植：电量显示——借板上已常驻供电的 ML307 4G 模块，通过 AT+CBC 读电池电压/充电状态
+#include <at_modem.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <mutex>
+#include <string>
+#include <vector>
+#include <cstdio>
+#include <cstdlib>
+
 #ifdef SH1106
 #include <esp_lcd_panel_sh1106.h>
 #endif
 
 #define TAG "CompactWifiBoard"
+
+// ML307 模块在本面包板 PCB 上的串口（与 bread-compact-ml307 版一致：ESP TX=GPIO12, ESP RX=GPIO11）
+#ifndef ML307_TX_PIN
+#define ML307_TX_PIN GPIO_NUM_12
+#endif
+#ifndef ML307_RX_PIN
+#define ML307_RX_PIN GPIO_NUM_11
+#endif
+
+// —— 电量校准：ML307 AT+MADC=1 原始读数（实测约为电池经分压后的 mV）线性映射到 0~100% ——
+// 两点校准锚点，实机标定后改这两个常量即可：
+//   kBattFullRaw  = 充满、数值不再上涨的平稳值（实测 ~1197）
+//   kBattEmptyRaw = 低电量/静置后的低点（先用 810 占位，标到真实空电值后更新）
+static constexpr int kBattFullRaw  = 1197;
+static constexpr int kBattEmptyRaw = 810;
+
+static int madc_raw_to_percent(int raw) {
+    if (kBattFullRaw <= kBattEmptyRaw) return 0;
+    long pct = (long)(raw - kBattEmptyRaw) * 100 / (kBattFullRaw - kBattEmptyRaw);
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    return (int)pct;
+}
 
 class CompactWifiBoard : public WifiBoard {
 private:
@@ -31,6 +64,16 @@ private:
     Button touch_button_;
     Button volume_up_button_;
     Button volume_down_button_;
+
+    // 电量（经由 ML307 模块 AT+CBC）
+    std::unique_ptr<AtModem> ml307_modem_;
+    std::mutex battery_mutex_;
+    bool battery_valid_ = false;
+    int battery_level_ = 0;
+    bool battery_charging_ = false;
+    bool battery_discharging_ = false;
+    TaskHandle_t battery_task_handle_ = nullptr;
+    int madc_last_ = -1;   // 最近一次 AT+MADC=1 原始读数
 
     void InitializeDisplayI2c() {
         i2c_master_bus_config_t bus_config = {
@@ -162,6 +205,8 @@ public:
         InitializeSsd1306Display();
         InitializeButtons();
         InitializeTools();
+        // 启动电量轮询任务（借 ML307 模块）
+        xTaskCreate(BatteryTaskEntry, "ml307_batt", 6144, this, 3, &battery_task_handle_);
     }
 
     virtual Led* GetLed() override {
@@ -182,6 +227,80 @@ public:
 
     virtual Display* GetDisplay() override {
         return display_;
+    }
+
+    virtual bool GetBatteryLevel(int& level, bool& charging, bool& discharging) override {
+        std::lock_guard<std::mutex> lk(battery_mutex_);
+        if (!battery_valid_) {
+            return false;
+        }
+        level = battery_level_;
+        charging = battery_charging_;
+        discharging = battery_discharging_;
+        return true;
+    }
+
+    static void BatteryTaskEntry(void* arg) {
+        static_cast<CompactWifiBoard*>(arg)->PollBatteryLoop();
+        vTaskDelete(nullptr);
+    }
+
+    void PollBatteryLoop() {
+        // 等 4G 模块上电/AT 就绪
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        int tries = 0;
+        while (tries < 20 && !ml307_modem_) {
+            auto detected = AtModem::Detect(ML307_TX_PIN, ML307_RX_PIN, GPIO_NUM_NC, 921600);
+            if (detected) {
+                ml307_modem_ = std::move(*detected);
+                ESP_LOGI(TAG, "Battery: ML307 modem ready for AT+CBC polling");
+                break;
+            }
+            tries++;
+            vTaskDelay(pdMS_TO_TICKS(2000));
+        }
+        if (!ml307_modem_) {
+            ESP_LOGW(TAG, "Battery: no ML307 module detected, battery display disabled");
+            return;
+        }
+
+        auto uart = ml307_modem_->GetAtUart();
+        if (!uart) {
+            ESP_LOGW(TAG, "Battery: modem has no uart, disabled");
+            return;
+        }
+        // 只解析 +MADC（我们只发 AT+MADC=1，故每条 +MADC 都是电池通道）
+        uart->RegisterUrcCallback([this](const std::string& command, const std::vector<AtArgumentValue>& args) {
+            if (command != "MADC" || args.empty()) return;
+            const AtArgumentValue& a = args[0];
+            int v = -1;
+            if (a.type == AtArgumentValue::Type::Int) v = a.int_value;
+            else if (a.type == AtArgumentValue::Type::Double) v = (int)a.double_value;
+            else { char* end = nullptr; v = (int)strtol(a.string_value.c_str(), &end, 10); }
+            if (v >= 0) { std::lock_guard<std::mutex> lk(battery_mutex_); madc_last_ = v; }
+        });
+        ESP_LOGI(TAG, "Battery: module revision = [%s]", ml307_modem_->GetModuleRevision().c_str());
+
+        while (true) {
+            { std::lock_guard<std::mutex> lk(battery_mutex_); madc_last_ = -1; }
+            // SendCommand 期间不持锁，让 URC 回调线程能写入 madc_last_
+            auto r = uart->SendCommand("AT+MADC=1", 2000);
+            vTaskDelay(pdMS_TO_TICKS(200));
+            std::lock_guard<std::mutex> lk(battery_mutex_);
+            if (madc_last_ < 0) {
+                ESP_LOGW(TAG, "Battery: MADC=1 read failed (ok=%d)", (int)(bool)r);
+            } else {
+                int raw = madc_last_;
+                int level = madc_raw_to_percent(raw);
+                battery_level_ = level;
+                battery_valid_ = true;
+                // 插着充电时读数会停在高位，用接近满值当“充电中”指示
+                battery_charging_ = (raw >= kBattFullRaw - 15);
+                battery_discharging_ = !battery_charging_;
+                ESP_LOGI(TAG, "Battery raw MADC=1 %d -> %d%% (charging=%d)", raw, level, (int)battery_charging_);
+            }
+            vTaskDelay(pdMS_TO_TICKS(8000));   // 8 秒轮询一次，省资源
+        }
     }
 };
 
