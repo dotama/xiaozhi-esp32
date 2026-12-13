@@ -117,6 +117,8 @@ public:
     ~AudioService();
 
     void Initialize(AudioCodec* codec);
+    // v2.6 移植：音乐直喂 PCM 后刷新输出计时，避免省电逻辑中途关闭输出
+    void UpdateOutputTimestamp() { last_output_time_ = std::chrono::steady_clock::now(); }
     void Start();
     void Stop();
     void EncodeWakeWord();

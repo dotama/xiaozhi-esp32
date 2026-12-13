@@ -50,6 +50,7 @@ set(INCLUDE_DIRS "." "display" "display/lvgl_display" "display/lvgl_display/jpg"
 # Add board common files
 list(APPEND SOURCES
     "boards/common/board.cc"
+    "boards/common/esp32_music.cc"
     "boards/common/wifi_board.cc"
     "boards/common/ml307_board.cc"
     "boards/common/nt26_board.cc"
@@ -1174,6 +1175,8 @@ if(CONFIG_IDF_TARGET_ESP32S3)
 endif()
 
 set(MAIN_PRIV_REQUIRES_EXTRA "")
+# v2.6 移植：music 播放器下载走 esp_http_client
+list(APPEND MAIN_PRIV_REQUIRES_EXTRA esp_http_client)
 if(CONFIG_XIAOZHI_NETWORK_ETHERNET AND CONFIG_XIAOZHI_ETH_PHY_IP101)
     list(APPEND MAIN_PRIV_REQUIRES_EXTRA espressif__ip101)
 endif()
@@ -1243,6 +1246,14 @@ idf_component_register(SRCS ${SOURCES}
                         xiaozhi-fonts
                         ${MAIN_PRIV_REQUIRES_EXTRA}
                     )
+
+# v2.6 移植：music 播放兜底与歌词时间戳解析(std::stoi)使用 C++ 异常，
+# 且解码缓冲局部栈帧较大；仅对这两个文件放宽，不影响其余官方代码。
+set_source_files_properties(
+    boards/common/esp32_music.cc
+    application.cc
+    PROPERTIES COMPILE_OPTIONS "-fexceptions;-Wframe-larger-than=8192;-Wno-unused-function"
+)
 
 # Keep project-owned C++ on GNU C++23. ESP-IDF 6 may default to a newer
 # dialect; pin the baseline so main/ does not depend on it.

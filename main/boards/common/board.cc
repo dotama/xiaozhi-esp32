@@ -1,4 +1,5 @@
 #include "board.h"
+#include "esp32_music.h"
 #include "assets/lang_config.h"
 #include "display/display.h"
 #include "settings.h"
@@ -19,6 +20,22 @@ Board::Board() {
         settings.SetString("uuid", uuid_);
     }
     ESP_LOGI(TAG, "UUID=%s SKU=%s", uuid_.c_str(), BOARD_NAME);
+
+    // v2.6 移植：初始化音乐播放器（点歌能力）
+    music_ = new Esp32Music();
+    ESP_LOGI(TAG, "Music player initialized for all boards");
+}
+
+Board::~Board() {
+    if (music_) {
+        delete music_;
+        music_ = nullptr;
+        ESP_LOGI(TAG, "Music player destroyed");
+    }
+}
+
+Music* Board::GetMusic() {
+    return music_;
 }
 
 std::string Board::GenerateUuid() {

@@ -174,3 +174,6 @@ dependencies:
   m5stack/m5pm1: ^1.0.7
 
   cube32esp/xpowerslib: ^0.3.3
+
+  # v2.6 移植：音乐播放所需的 Helix MP3 解码器
+  chmorgan/esp-libhelix-mp3: '*'

@@ -58,6 +58,10 @@ public:
     virtual void SetPowerSaveMode(bool on);
     virtual bool AddTextGlyphs(const std::vector<TextGlyph>& glyphs, uint8_t bpp) { return false; }
     virtual void ClearTextGlyphs() {}
+    // v2.6 移植：音乐播放显示挂钩（OLED 板默认空实现，LCD/频谱子类可覆盖）
+    virtual void SetMusicInfo(const char* song_name) { (void)song_name; }
+    virtual void stopFft() {}
+    virtual void start() {}
     virtual void SetEmojiCollection(std::shared_ptr<EmojiCollection>) {}
     virtual void SetupUI() { setup_ui_called_ = true; }
     virtual bool IsMonochrome() const { return false; }
