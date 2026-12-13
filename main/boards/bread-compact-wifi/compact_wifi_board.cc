@@ -31,6 +31,12 @@
 
 #define TAG "CompactWifiBoard"
 
+// 电量轮询总开关：默认 0（关闭）。实测把 4G 模块拉起做 AT 轮询会与 WiFi 音频/供电冲突
+// （唤醒卡顿、掉电重启、音乐缓冲不出声）。确认根因后再评估低功耗方案（CFUN=0 只留 ADC/单次读取）。
+#ifndef ENABLE_ML307_BATTERY
+#define ENABLE_ML307_BATTERY 0
+#endif
+
 // ML307 模块在本面包板 PCB 上的串口（与 bread-compact-ml307 版一致：ESP TX=GPIO12, ESP RX=GPIO11）
 #ifndef ML307_TX_PIN
 #define ML307_TX_PIN GPIO_NUM_12
@@ -206,7 +212,11 @@ public:
         InitializeButtons();
         InitializeTools();
         // 启动电量轮询任务（借 ML307 模块）
+        // 开关：实测常电轮询 4G 模块会与 WiFi 音频/供电冲突（掉电重启、唤醒卡顿），
+        //       暂置 0 关闭；确认稳定后再评估低功耗方案（CFUN=0 只留 ADC / 单次读取）
+#if ENABLE_ML307_BATTERY
         xTaskCreate(BatteryTaskEntry, "ml307_batt", 6144, this, 3, &battery_task_handle_);
+#endif
     }
 
     virtual Led* GetLed() override {
